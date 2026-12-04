@@ -168,3 +168,45 @@ TEST_F(WhileOpTest, InvalidMissingTypes) {
     )MLIR";
     ASSERT_FALSE(parseSourceString<ModuleOp>(src, &ctx));
 }
+
+TEST_F(WhileOpTest, RejectsSurplusBeforeYield) {
+    EXPECT_FALSE(parseSourceString<ModuleOp>(R"MLIR(
+      func.func @f() {
+        jeff.while : () -> () args() {
+          %p = jeff.int_const1(true) : i1
+          jeff.yield %p, %p : i1, i1
+        } args() {}
+        return
+      }
+    )MLIR",
+                                             &ctx));
+}
+
+TEST_F(WhileOpTest, RejectsSurplusAfterYield) {
+    EXPECT_FALSE(parseSourceString<ModuleOp>(R"MLIR(
+      func.func @f() {
+        jeff.while : () -> () args() {
+          %p = jeff.int_const1(true) : i1
+          jeff.yield %p : i1
+        } args() {
+          %v = jeff.int_const1(true) : i1
+          jeff.yield %v : i1
+        }
+        return
+      }
+    )MLIR",
+                                             &ctx));
+}
+
+TEST_F(WhileOpTest, RejectsWrongConditionType) {
+    EXPECT_FALSE(parseSourceString<ModuleOp>(R"MLIR(
+      func.func @f() {
+        jeff.while : () -> () args() {
+          %v = jeff.int_const32(1) : i32
+          jeff.yield %v : i32
+        } args() {}
+        return
+      }
+    )MLIR",
+                                             &ctx));
+}

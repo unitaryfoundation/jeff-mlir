@@ -1733,7 +1733,7 @@ def generate_scf_while() -> None:
     )
     before = JeffRegion(
         sources=[qubit, int_lt.inputs[0]],
-        targets=[int_lt.outputs[0], qubit, int_lt.outputs[0]],
+        targets=[int_lt.outputs[0], qubit, int_lt.inputs[0]],
         operations=[three, int_lt],
     )
 
