@@ -276,3 +276,15 @@ TEST_F(ForOpTest, InvalidStepTypeMismatchGenericForm) {
     )MLIR";
     ASSERT_FALSE(parseSourceString<ModuleOp>(src, &ctx));
 }
+
+TEST_F(ForOpTest, RejectsSurplusBodyYield) {
+    EXPECT_FALSE(parseSourceString<ModuleOp>(R"MLIR(
+      func.func @f(%bound: i32) {
+        jeff.for %i = %bound to %bound step %bound : i32 {
+          jeff.yield %i : i32
+        }
+        return
+      }
+    )MLIR",
+                                             &ctx));
+}

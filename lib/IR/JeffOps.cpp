@@ -497,6 +497,10 @@ LogicalResult ForOp::verifyRegions() {
         ++i;
     }
 
+    if (!llvm::equal(getBody().front().getTerminator()->getOperandTypes(), inValues.getTypes())) {
+        return emitOpError("body must yield the loop-carried input types");
+    }
+
     return success();
 }
 
@@ -651,6 +655,15 @@ LogicalResult WhileOp::verifyRegions() {
             return emitOpError() << "type mismatch between " << i
                                  << "th block argument and output value";
         }
+    }
+
+    auto beforeYield = getBefore().front().getTerminator()->getOperands();
+    if (beforeYield.empty() || !beforeYield.front().getType().isSignlessInteger(1) ||
+        !llvm::equal(beforeYield.drop_front().getTypes(), outValues.getTypes())) {
+        return emitOpError("before region must yield an i1 condition followed by the result types");
+    }
+    if (!llvm::equal(getAfter().front().getTerminator()->getOperandTypes(), inValues.getTypes())) {
+        return emitOpError("after region must yield the loop input types");
     }
 
     return success();
