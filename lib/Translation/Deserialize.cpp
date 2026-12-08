@@ -184,15 +184,15 @@ void deserializeOneTargetZeroParameter(mlir::ImplicitLocOpBuilder& builder,
     const auto gate = operation.getInstruction().getQubit().getGate();
     const auto numControls = gate.getControlQubits();
     llvm::SmallVector<mlir::Value> controls;
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        controls.push_back(ctx.getValue(inputs[i]));
+    for (uint8_t i = 0; i < numControls; ++i) {
+        controls.push_back(ctx.getValue(inputs[1 + i]));
     }
     auto op =
         OpType::create(builder, ctx.getValue(inputs[0]), controls,
                        static_cast<uint8_t>(controls.size()), gate.getAdjoint(), gate.getPower());
     ctx.setValue(outputs[0], op.getOutQubit());
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        ctx.setValue(outputs[i], op.getOutCtrlQubits()[i - 1]);
+    for (uint8_t i = 0; i < numControls; ++i) {
+        ctx.setValue(outputs[1 + i], op.getOutCtrlQubits()[i]);
     }
 }
 
@@ -205,16 +205,16 @@ void deserializeOneTargetOneParameter(mlir::ImplicitLocOpBuilder& builder,
     const auto gate = operation.getInstruction().getQubit().getGate();
     const auto numControls = gate.getControlQubits();
     llvm::SmallVector<mlir::Value> controls;
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        controls.push_back(ctx.getValue(inputs[i]));
+    for (uint8_t i = 0; i < numControls; ++i) {
+        controls.push_back(ctx.getValue(inputs[1 + i]));
     }
     auto rotation = ctx.getValue(inputs[1 + numControls]);
     auto op =
         OpType::create(builder, ctx.getValue(inputs[0]), rotation, controls,
                        static_cast<uint8_t>(controls.size()), gate.getAdjoint(), gate.getPower());
     ctx.setValue(outputs[0], op.getOutQubit());
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        ctx.setValue(outputs[i], op.getOutCtrlQubits()[i - 1]);
+    for (uint8_t i = 0; i < numControls; ++i) {
+        ctx.setValue(outputs[1 + i], op.getOutCtrlQubits()[i]);
     }
 }
 
@@ -225,8 +225,8 @@ void deserializeU(mlir::ImplicitLocOpBuilder& builder, const jeff::Op::Reader& o
     const auto gate = operation.getInstruction().getQubit().getGate();
     const auto numControls = gate.getControlQubits();
     llvm::SmallVector<mlir::Value> controls;
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        controls.push_back(ctx.getValue(inputs[i]));
+    for (uint8_t i = 0; i < numControls; ++i) {
+        controls.push_back(ctx.getValue(inputs[1 + i]));
     }
     auto theta = ctx.getValue(inputs[1 + numControls]);
     auto phi = ctx.getValue(inputs[2 + numControls]);
@@ -235,8 +235,8 @@ void deserializeU(mlir::ImplicitLocOpBuilder& builder, const jeff::Op::Reader& o
                                       controls, static_cast<uint8_t>(controls.size()),
                                       gate.getAdjoint(), gate.getPower());
     ctx.setValue(outputs[0], op.getOutQubit());
-    for (uint8_t i = 1; i < 1 + numControls; ++i) {
-        ctx.setValue(outputs[i], op.getOutCtrlQubits()[i - 1]);
+    for (uint8_t i = 0; i < numControls; ++i) {
+        ctx.setValue(outputs[1 + i], op.getOutCtrlQubits()[i]);
     }
 }
 
@@ -247,16 +247,16 @@ void deserializeSwap(mlir::ImplicitLocOpBuilder& builder, const jeff::Op::Reader
     const auto gate = operation.getInstruction().getQubit().getGate();
     const auto numControls = gate.getControlQubits();
     llvm::SmallVector<mlir::Value> controls;
-    for (uint8_t i = 2; i < 2 + numControls; ++i) {
-        controls.push_back(ctx.getValue(inputs[i]));
+    for (uint8_t i = 0; i < numControls; ++i) {
+        controls.push_back(ctx.getValue(inputs[2 + i]));
     }
     auto op = mlir::jeff::SwapOp::create(builder, ctx.getValue(inputs[0]), ctx.getValue(inputs[1]),
                                          controls, static_cast<uint8_t>(controls.size()),
                                          gate.getAdjoint(), gate.getPower());
     ctx.setValue(outputs[0], op.getOutQubitOne());
     ctx.setValue(outputs[1], op.getOutQubitTwo());
-    for (uint8_t i = 2; i < 2 + numControls; ++i) {
-        ctx.setValue(outputs[i], op.getOutCtrlQubits()[i - 2]);
+    for (uint8_t i = 0; i < numControls; ++i) {
+        ctx.setValue(outputs[2 + i], op.getOutCtrlQubits()[i]);
     }
 }
 
