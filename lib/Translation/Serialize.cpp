@@ -33,10 +33,13 @@
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Location.h>
 #include <mlir/IR/OpDefinition.h>
+#include <mlir/IR/Operation.h>
 #include <mlir/IR/Types.h>
 #include <mlir/IR/Value.h>
 #include <mlir/Support/LLVM.h>
+#include <mlir/Support/WalkResult.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -1608,6 +1611,27 @@ void serializeFunction(jeff::Function::Builder functionBuilder, mlir::func::Func
     }
 }
 
+/**
+ * @brief Estimates the first Cap'n Proto segment size in words.
+ *
+ * Keeping operation and value tables in one segment reduces cross-segment pointers.
+ * Variable-size payloads such as array literals may still spill into later segments.
+ */
+unsigned firstSegmentWords(mlir::ModuleOp moduleOp) {
+    // Bound the initial reservation at 64 MiB even for very large modules
+    constexpr uint64_t maxWords = 8ULL * 1024 * 1024;
+    uint64_t words = 128;
+    moduleOp.walk([&](mlir::Operation* op) {
+        const uint64_t results = op->getNumResults();
+        words += 12 + (4 * results);
+        words += (op->getNumOperands() + 1U) / 2;
+        words += (results + 1) / 2;
+        return words >= maxWords ? mlir::WalkResult::interrupt() : mlir::WalkResult::advance();
+    });
+    return static_cast<unsigned>(
+        std::clamp<uint64_t>(words, capnp::SUGGESTED_FIRST_SEGMENT_WORDS, maxWords));
+}
+
 mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuilder& message) {
     auto stringsAttr = llvm::cast<mlir::ArrayAttr>(moduleOp->getAttr("jeff.strings"));
     SerializationContext ctx(stringsAttr);
@@ -1682,7 +1706,7 @@ mlir::LogicalResult serialize(mlir::ModuleOp moduleOp, capnp::MessageBuilder& me
 kj::Array<capnp::word> serialize(mlir::ModuleOp moduleOp) {
     kj::Array<capnp::word> words;
     if (mlir::failed(withSerializationDiagnostics(moduleOp, [&] {
-            capnp::MallocMessageBuilder message;
+            capnp::MallocMessageBuilder message(firstSegmentWords(moduleOp));
             if (mlir::failed(serializeModule(moduleOp, message))) {
                 return mlir::failure();
             }
@@ -1696,7 +1720,7 @@ kj::Array<capnp::word> serialize(mlir::ModuleOp moduleOp) {
 
 mlir::LogicalResult serializeToFile(mlir::ModuleOp moduleOp, llvm::StringRef path) {
     return withSerializationDiagnostics(moduleOp, [&] {
-        capnp::MallocMessageBuilder message;
+        capnp::MallocMessageBuilder message(firstSegmentWords(moduleOp));
         if (mlir::failed(serializeModule(moduleOp, message))) {
             return mlir::failure();
         }
