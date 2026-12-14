@@ -34,7 +34,7 @@ TEST(SerializeToFileTest, WritesFileThatRoundTrips) {
               jeff::test::readJeffFileToText(output.string()));
 }
 
-TEST(SerializeTest, AvoidsExtraSegmentsForLargeFunctions) {
+TEST(SerializeTest, ProducesSmallerBuffersForLargeFunctions) {
     mlir::MLIRContext context;
     context.loadDialect<mlir::func::FuncDialect, mlir::jeff::JeffDialect>();
     auto moduleOp =

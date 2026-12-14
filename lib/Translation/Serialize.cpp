@@ -37,6 +37,7 @@
 #include <mlir/IR/Types.h>
 #include <mlir/IR/Value.h>
 #include <mlir/Support/LLVM.h>
+#include <mlir/Support/WalkResult.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -1610,10 +1611,12 @@ void serializeFunction(jeff::Function::Builder functionBuilder, mlir::func::Func
     }
 }
 
-// Keep operation and value tables together to avoid cross-segment pointers.
-// Budget twelve words for the operation and instruction, two IDs per word,
-// and four words per result for the value and its type. Payloads such as
-// array literals can still spill into additional segments.
+/**
+ * @brief Estimates the first Cap'n Proto segment size in words.
+ *
+ * Keeping operation and value tables in one segment reduces cross-segment pointers.
+ * Variable-size payloads such as array literals may still spill into later segments.
+ */
 unsigned firstSegmentWords(mlir::ModuleOp moduleOp) {
     // Bound the initial reservation at 64 MiB even for very large modules.
     constexpr uint64_t maxWords = 8ULL * 1024 * 1024;
@@ -1623,6 +1626,7 @@ unsigned firstSegmentWords(mlir::ModuleOp moduleOp) {
         words += 12 + (4 * results);
         words += (op->getNumOperands() + 1U) / 2;
         words += (results + 1) / 2;
+        return words >= maxWords ? mlir::WalkResult::interrupt() : mlir::WalkResult::advance();
     });
     return static_cast<unsigned>(
         std::clamp<uint64_t>(words, capnp::SUGGESTED_FIRST_SEGMENT_WORDS, maxWords));
