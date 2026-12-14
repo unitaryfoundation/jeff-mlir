@@ -1618,7 +1618,7 @@ void serializeFunction(jeff::Function::Builder functionBuilder, mlir::func::Func
  * Variable-size payloads such as array literals may still spill into later segments.
  */
 unsigned firstSegmentWords(mlir::ModuleOp moduleOp) {
-    // Bound the initial reservation at 64 MiB even for very large modules.
+    // Bound the initial reservation at 64 MiB even for very large modules
     constexpr uint64_t maxWords = 8ULL * 1024 * 1024;
     uint64_t words = 128;
     moduleOp.walk([&](mlir::Operation* op) {
