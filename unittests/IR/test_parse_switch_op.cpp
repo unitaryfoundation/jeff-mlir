@@ -1,12 +1,18 @@
 #include "jeff/IR/JeffDialect.h"
+#include "jeff/IR/JeffOps.h"
 
 #include <gtest/gtest.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/raw_ostream.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/MLIRContext.h>
+#include <mlir/IR/Value.h>
+#include <mlir/IR/Verifier.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Parser/Parser.h>
+#include <mlir/Support/LLVM.h>
 #include <mlir/Support/LogicalResult.h>
 
 #include <string>
@@ -48,10 +54,10 @@ TEST_F(SwitchOpTest, NoInValuesNoResults) {
     ASSERT_TRUE(parseSourceString<ModuleOp>(src, &ctx));
 }
 
-TEST_F(SwitchOpTest, WithInValuesAndResults) {
+TEST_F(SwitchOpTest, ExhaustiveCasesExcludeDefault) {
     const std::string src = R"MLIR(
-      func.func @f(%sel: i32, %a: i32, %b: i64) -> (i32, i64) {
-        %r1, %r2 = jeff.switch (%sel, %a, %b) : (i32, i32, i64) -> (i32, i64)
+      func.func @f(%sel: i1, %a: i32, %b: i64) -> (i32, i64) {
+        %r1, %r2 = jeff.switch (%sel, %a, %b) : (i1, i32, i64) -> (i32, i64)
         case 0 args(%x, %y) {
           jeff.yield %x, %y : i32, i64
         }
@@ -64,7 +70,20 @@ TEST_F(SwitchOpTest, WithInValuesAndResults) {
         return %r1, %r2 : i32, i64
       }
     )MLIR";
-    ASSERT_TRUE(parseSourceString<ModuleOp>(src, &ctx));
+    auto module = parseSourceString<ModuleOp>(src, &ctx);
+    ASSERT_TRUE(module);
+    auto op = cast<jeff::SwitchOp>(module->lookupSymbol<func::FuncOp>("f").front().front());
+    RegionBranchInverseSuccessorMapping sources;
+    cast<RegionBranchOpInterface>(op.getOperation()).getSuccessorInputOperandMapping(sources);
+    auto& fallback = op.getDefault();
+    EXPECT_FALSE(sources.contains(fallback.getArgument(0)));
+    auto* yield = fallback.front().getTerminator();
+    EXPECT_EQ(sources[op.getResult(0)].size(), 2U);
+    EXPECT_FALSE(llvm::is_contained(sources[op.getResult(0)], &yield->getOpOperand(0)));
+
+    // Even an unreachable default must match the switch signature.
+    yield->setOperand(0, fallback.getArgument(1));
+    EXPECT_TRUE(failed(verify(op)));
 }
 
 TEST_F(SwitchOpTest, NoDefault) {
@@ -114,7 +133,18 @@ TEST_F(SwitchOpTest, DecoupledInValueAndResultTypes) {
         return %r : i1
       }
     )MLIR";
-    ASSERT_TRUE(parseSourceString<ModuleOp>(src, &ctx));
+    auto module = parseSourceString<ModuleOp>(src, &ctx);
+    ASSERT_TRUE(module);
+    auto op = cast<jeff::SwitchOp>(module->lookupSymbol<func::FuncOp>("f").front().front());
+    RegionBranchInverseSuccessorMapping sources;
+    cast<RegionBranchOpInterface>(op.getOperation()).getSuccessorInputOperandMapping(sources);
+    EXPECT_EQ(sources[op.getResult(0)].size(), 2U);
+    for (auto& region : op->getRegions()) {
+        EXPECT_EQ(sources[region.getArgument(2)],
+                  SmallVector<OpOperand*>{&op.getInValuesMutable()[2]});
+        EXPECT_TRUE(llvm::is_contained(sources[op.getResult(0)],
+                                       &region.front().getTerminator()->getOpOperand(0)));
+    }
 }
 
 TEST_F(SwitchOpTest, Nested) {

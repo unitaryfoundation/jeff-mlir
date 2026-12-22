@@ -7,6 +7,9 @@ add_mlir_dialect_library(
     MLIRJeffInterfacesIncGen
     MLIRJeffOpsIncGen
     MLIRJeffEnumsIncGen
+    LINK_LIBS
+    PUBLIC
+    MLIRControlFlowInterfaces
 )
 
 target_include_directories(

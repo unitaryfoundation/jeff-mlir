@@ -2091,7 +2091,19 @@ def FloatArrayCreateOp : FloatArray_Op<"float_array_create", []> {
 
 class SCF_Op<string mnemonic, list<Trait> traits = []> : Jeff_Op<mnemonic, traits # [SCFOperation]>;
 
-def SwitchOp : SCF_Op<"switch", [IsolatedFromAbove, SingleBlockImplicitTerminator<"jeff::YieldOp">]> {
+class SCF_RegionOp<string mnemonic> : SCF_Op<mnemonic, [
+    IsolatedFromAbove, SingleBlockImplicitTerminator<"jeff::YieldOp">,
+    DeclareOpInterfaceMethods<RegionBranchOpInterface, ["getSuccessorInputs"]>
+]> {
+    let extraClassDeclaration = [{
+        ::mlir::OperandRange getEntrySuccessorOperands(::mlir::RegionSuccessor /*successor*/) {
+            return getInValues();
+        }
+    }];
+    let hasCustomAssemblyFormat = 1;
+}
+
+def SwitchOp : SCF_RegionOp<"switch"> {
     let summary = "Multi-way branch on an integer selector";
     let description = [{
       The `jeff.switch` operation dispatches on an integer selector to one of
@@ -2110,7 +2122,8 @@ def SwitchOp : SCF_Op<"switch", [IsolatedFromAbove, SingleBlockImplicitTerminato
       op's results for the selected branch.
 
       The default region is optional. When present, it covers any selector
-      value not matched by an explicit branch.
+      value not matched by an explicit branch. The control-flow interface
+      omits regions that no value of the selector type can reach.
 
       Unlike a `for` or `while` loop, a `switch` has no iteration semantics:
       it dispatches once. The op's result count and types are therefore not
@@ -2187,11 +2200,10 @@ def SwitchOp : SCF_Op<"switch", [IsolatedFromAbove, SingleBlockImplicitTerminato
         Variadic<AnyType>:$out_values
     );
 
-    let hasCustomAssemblyFormat = 1;
     let hasRegionVerifier = 1;
 }
 
-def ForOp : SCF_Op<"for", [IsolatedFromAbove, SingleBlockImplicitTerminator<"jeff::YieldOp">]> {
+def ForOp : SCF_RegionOp<"for"> {
     let summary = "Counted for loop with iteration arguments";
     let description = [{
       The `jeff.for` operation represents a counted loop over a half-open
@@ -2264,8 +2276,7 @@ def ForOp : SCF_Op<"for", [IsolatedFromAbove, SingleBlockImplicitTerminator<"jef
         `-> ( result_types )` instead of the SCF arrow placement.
       - The induction-variable type annotation `:` is always printed,
         even when no values are carried.
-      - Does not implement `LoopLikeOpInterface`,
-        `RegionBranchOpInterface`, `RecursiveMemoryEffects`, or
+      - Does not implement `LoopLikeOpInterface`, `RecursiveMemoryEffects`, or
         `AutomaticAllocationScope`, so upstream loop-aware passes
         (LICM, peeling, generic unrolling) do not apply.
     }];
@@ -2283,12 +2294,10 @@ def ForOp : SCF_Op<"for", [IsolatedFromAbove, SingleBlockImplicitTerminator<"jef
         Variadic<AnyType>:$out_values
     );
 
-    let hasCustomAssemblyFormat = 1;
-    let hasVerifier = 1;
     let hasRegionVerifier = 1;
 }
 
-def WhileOp : SCF_Op<"while", [IsolatedFromAbove, SingleBlockImplicitTerminator<"jeff::YieldOp">]> {
+def WhileOp : SCF_RegionOp<"while"> {
     let summary = "While loop with iteration arguments";
     let description = [{
       The `jeff.while` operation represents a loop that repeats while a condition holds.
@@ -2336,7 +2345,6 @@ def WhileOp : SCF_Op<"while", [IsolatedFromAbove, SingleBlockImplicitTerminator<
         Variadic<AnyType>:$out_values
     );
 
-    let hasCustomAssemblyFormat = 1;
     let hasRegionVerifier = 1;
 }
 
@@ -2344,6 +2352,10 @@ def YieldOp : SCF_Op<"yield", [Pure, ReturnLike, Terminator,
     ParentOneOf<["SwitchOp", "ForOp", "WhileOp"]>]> {
   let summary = "Return results from SCF regions";
   let description = [{}];
+
+  let extraClassDeclaration = [{
+      ::mlir::MutableOperandRange getMutableSuccessorOperands(::mlir::RegionSuccessor);
+  }];
 
   let arguments = (ins Variadic<AnyType>:$out_values);
   let builders = [OpBuilder<(ins), [{ /* nothing to do */ }]>];
