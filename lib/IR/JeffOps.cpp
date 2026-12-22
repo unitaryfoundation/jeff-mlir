@@ -19,6 +19,7 @@
 #include <llvm/ADT/StringRef.h>
 #include <llvm/ADT/TypeSwitch.h>
 #include <llvm/Support/ErrorHandling.h>
+#include <llvm/Support/MathExtras.h>
 #include <mlir/IR/Block.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/MLIRContext.h>
@@ -281,18 +282,42 @@ ParseResult SwitchOp::parse(OpAsmParser& parser, OperationState& result) {
     return success();
 }
 
+static bool isReachable(SwitchOp op, Region& region) {
+    // Region zero is the default. Its first possible selector follows the last case.
+    const auto number = region.getRegionNumber();
+    const auto selector = number == 0 ? op.getBranches().size() : number - 1;
+    return llvm::isUIntN(op.getSelection().getType().getIntOrFloatBitWidth(), selector);
+}
+
 void SwitchOp::getSuccessorRegions(RegionBranchPoint point,
                                    SmallVectorImpl<RegionSuccessor>& regions) {
-    if (!point.isParent()) {
-        regions.emplace_back(getOperation());
+    if (auto yield = point.getTerminatorPredecessorOrNull()) {
+        if (isReachable(*this, *yield->getParentRegion())) {
+            regions.emplace_back(getOperation());
+        }
         return;
     }
-    for (auto& branch : getBranches()) {
-        regions.emplace_back(&branch);
+    for (auto& region : (*this)->getRegions()) {
+        if (!region.empty() && isReachable(*this, region)) {
+            regions.emplace_back(&region);
+        }
     }
-    if (!getDefault().empty()) {
-        regions.emplace_back(&getDefault());
+}
+
+LogicalResult SwitchOp::verifyRegions() {
+    // MLIR checks signatures only along the edges reported above.
+    for (auto& region : (*this)->getRegions()) {
+        if (region.empty() || isReachable(*this, region)) {
+            continue;
+        }
+        if (!llvm::equal(region.getArgumentTypes(), getInValues().getTypes())) {
+            return emitOpError("unreachable region arguments must match the input types");
+        }
+        if (!llvm::equal(region.front().getTerminator()->getOperandTypes(), getResultTypes())) {
+            return emitOpError("unreachable region must yield the result types");
+        }
     }
+    return success();
 }
 
 ValueRange SwitchOp::getSuccessorInputs(RegionSuccessor successor) {

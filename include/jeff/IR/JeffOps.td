@@ -2122,7 +2122,8 @@ def SwitchOp : SCF_RegionOp<"switch"> {
       op's results for the selected branch.
 
       The default region is optional. When present, it covers any selector
-      value not matched by an explicit branch.
+      value not matched by an explicit branch. The control-flow interface
+      omits regions that no value of the selector type can reach.
 
       Unlike a `for` or `while` loop, a `switch` has no iteration semantics:
       it dispatches once. The op's result count and types are therefore not
@@ -2198,6 +2199,8 @@ def SwitchOp : SCF_RegionOp<"switch"> {
     let results = (outs
         Variadic<AnyType>:$out_values
     );
+
+    let hasRegionVerifier = 1;
 }
 
 def ForOp : SCF_RegionOp<"for"> {
