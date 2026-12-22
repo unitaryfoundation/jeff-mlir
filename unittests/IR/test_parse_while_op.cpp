@@ -1,12 +1,17 @@
 #include "jeff/IR/JeffDialect.h"
+#include "jeff/IR/JeffOps.h"
 
 #include <gtest/gtest.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/raw_ostream.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/MLIRContext.h>
+#include <mlir/IR/Value.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Parser/Parser.h>
+#include <mlir/Support/LLVM.h>
 #include <mlir/Support/LogicalResult.h>
 
 #include <string>
@@ -67,7 +72,19 @@ TEST_F(WhileOpTest, WithArgsMultiple) {
         return %r1, %r2 : i32, i64
       }
     )MLIR";
-    ASSERT_TRUE(parseSourceString<ModuleOp>(src, &ctx));
+    auto module = parseSourceString<ModuleOp>(src, &ctx);
+    ASSERT_TRUE(module);
+    auto op = cast<jeff::WhileOp>(module->lookupSymbol<func::FuncOp>("f").front().front());
+    RegionBranchInverseSuccessorMapping sources;
+    cast<RegionBranchOpInterface>(op.getOperation()).getSuccessorInputOperandMapping(sources);
+    auto* condition = op.getBefore().front().getTerminator();
+    auto* backedge = op.getAfter().front().getTerminator();
+    EXPECT_EQ(sources[op.getAfter().getArgument(0)],
+              SmallVector<OpOperand*>{&condition->getOpOperand(1)});
+    EXPECT_EQ(sources[op.getResult(1)], SmallVector<OpOperand*>{&condition->getOpOperand(2)});
+    auto& predicate = sources[op.getBefore().getArgument(2)];
+    EXPECT_TRUE(llvm::is_contained(predicate, &op.getInValuesMutable()[2]));
+    EXPECT_TRUE(llvm::is_contained(predicate, &backedge->getOpOperand(2)));
 }
 
 TEST_F(WhileOpTest, Nested) {

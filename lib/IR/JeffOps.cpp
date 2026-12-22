@@ -27,6 +27,7 @@
 #include <mlir/IR/OperationSupport.h>
 #include <mlir/IR/PatternMatch.h>
 #include <mlir/IR/ValueRange.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Support/LLVM.h>
 #include <mlir/Support/LogicalResult.h>
 
@@ -280,72 +281,25 @@ ParseResult SwitchOp::parse(OpAsmParser& parser, OperationState& result) {
     return success();
 }
 
-/**
- * @brief Verifies the 'case' and 'default' regions of a `jeff.switch`.
- *
- * `in_values` and `out_values` are independent for switch: there is no count or type relationship
- * between them. Each region's block arguments mirror `in_values`, and each region's `jeff.yield`
- * mirrors the op's results - two separate checks.
- */
-LogicalResult SwitchOp::verifyRegions() {
-    auto inValueTypes = getInValues().getTypes();
-    auto resultTypes = getResultTypes();
-
-    // Helper that verifies one region (a `case` body or the `default`).
-    auto verifyRegion = [&](Region& region, const llvm::Twine& name) -> LogicalResult {
-        // The parser always pre-allocates the default region,
-        // leaving it empty when the source has no `default { ... }` clause.
-        if (region.empty()) {
-            return success();
-        }
-
-        // Block-argument count matches the `in_values` count.
-        auto regionArgs = region.getArguments();
-        if (regionArgs.size() != inValueTypes.size()) {
-            return emitOpError() << name << " region has " << regionArgs.size()
-                                 << " block arguments but op has " << inValueTypes.size()
-                                 << " in-values";
-        }
-        // Block-argument types match the `in_values` types.
-        for (auto [i, regionArg, inTy] : llvm::enumerate(regionArgs, inValueTypes)) {
-            if (regionArg.getType() != inTy) {
-                return emitOpError() << name << " region block argument " << i
-                                     << " type does not match the corresponding in-value type";
-            }
-        }
-
-        // `jeff.yield` is present.
-        auto yield = dyn_cast<YieldOp>(region.front().back());
-        if (!yield) {
-            return emitOpError() << name << " region must terminate with `jeff.yield`";
-        }
-        // `jeff.yield` operand count matches the op's result count.
-        if (yield.getNumOperands() != resultTypes.size()) {
-            return emitOpError() << name << " region yields " << yield.getNumOperands()
-                                 << " values but op has " << resultTypes.size() << " results";
-        }
-        // `jeff.yield` operand types match the op's result types.
-        for (auto [i, yieldOp, resTy] : llvm::enumerate(yield.getOperands(), resultTypes)) {
-            if (yieldOp.getType() != resTy) {
-                return emitOpError() << name << " region yield operand " << i
-                                     << " type does not match the corresponding result type";
-            }
-        }
-        return success();
-    };
-
-    // Verify `case` regions.
-    for (auto [i, branch] : llvm::enumerate(getBranches())) {
-        if (verifyRegion(branch, "case " + llvm::Twine(i)).failed()) {
-            return failure();
-        }
+void SwitchOp::getSuccessorRegions(RegionBranchPoint point,
+                                   SmallVectorImpl<RegionSuccessor>& regions) {
+    if (!point.isParent()) {
+        regions.emplace_back(getOperation());
+        return;
     }
-    // Verify `default` region.
-    if (verifyRegion(getDefault(), "default").failed()) {
-        return failure();
+    for (auto& branch : getBranches()) {
+        regions.emplace_back(&branch);
     }
+    if (!getDefault().empty()) {
+        regions.emplace_back(&getDefault());
+    }
+}
 
-    return success();
+ValueRange SwitchOp::getSuccessorInputs(RegionSuccessor successor) {
+    if (auto* region = successor.getSuccessor()) {
+        return region->getArguments();
+    }
+    return getResults();
 }
 
 // Adapted from
@@ -451,19 +405,25 @@ ParseResult ForOp::parse(OpAsmParser& parser, OperationState& result) {
     return success();
 }
 
-// Adapted from
-// https://github.com/llvm/llvm-project/blob/a58268a77cdbfeb0b71f3e76d169ddd7edf7a4df/mlir/lib/Dialect/SCF/IR/SCF.cpp#L350
-LogicalResult ForOp::verify() {
-    if (getInValues().size() != getNumResults()) {
-        return emitOpError("mismatch in number of input and output values");
-    }
-
-    return success();
+void ForOp::getSuccessorRegions(RegionBranchPoint /*point*/,
+                                SmallVectorImpl<RegionSuccessor>& regions) {
+    // Both entry and the backedge can continue or exit.
+    regions.emplace_back(&getBody());
+    regions.emplace_back(getOperation());
 }
 
-// Adapted from
-// https://github.com/llvm/llvm-project/blob/a58268a77cdbfeb0b71f3e76d169ddd7edf7a4df/mlir/lib/Dialect/SCF/IR/SCF.cpp#L359
+ValueRange ForOp::getSuccessorInputs(RegionSuccessor successor) {
+    if (auto* region = successor.getSuccessor()) {
+        auto args = region->getArguments();
+        return args.empty() ? args : args.drop_front();
+    }
+    return getResults();
+}
+
 LogicalResult ForOp::verifyRegions() {
+    if (getBody().args_empty()) {
+        return emitOpError("expected an induction variable");
+    }
     auto inductionVar = getBody().getArgument(0);
     auto inductionVarType = inductionVar.getType();
     if (inductionVarType != getStart().getType()) {
@@ -474,31 +434,6 @@ LogicalResult ForOp::verifyRegions() {
     }
     if (inductionVarType != getStep().getType()) {
         return emitOpError("expected induction variable to be same type as step");
-    }
-
-    auto inValues = getInValues();
-    auto outValues = getOutValues();
-    auto regionArgs = getBody().getArguments().drop_front(1);
-
-    if (regionArgs.size() != inValues.size()) {
-        return emitOpError("mismatch in number of block arguments and input values");
-    }
-
-    unsigned i = 0;
-    for (auto e : llvm::zip(inValues, outValues, regionArgs)) {
-        if (std::get<0>(e).getType() != std::get<1>(e).getType()) {
-            return emitOpError() << "types mismatch between " << i
-                                 << "th output value and input value";
-        }
-        if (std::get<0>(e).getType() != std::get<2>(e).getType()) {
-            return emitOpError() << "types mismatch between " << i
-                                 << "th block argument and input value";
-        }
-        ++i;
-    }
-
-    if (!llvm::equal(getBody().front().getTerminator()->getOperandTypes(), inValues.getTypes())) {
-        return emitOpError("body must yield the loop-carried input types");
     }
 
     return success();
@@ -632,41 +567,39 @@ ParseResult WhileOp::parse(OpAsmParser& parser, OperationState& result) {
     return success();
 }
 
+void WhileOp::getSuccessorRegions(RegionBranchPoint point,
+                                  SmallVectorImpl<RegionSuccessor>& regions) {
+    if (point.isParent() ||
+        point.getTerminatorPredecessorOrNull()->getParentRegion() == &getAfter()) {
+        regions.emplace_back(&getBefore());
+        return;
+    }
+    regions.emplace_back(&getAfter());
+    regions.emplace_back(getOperation());
+}
+
+ValueRange WhileOp::getSuccessorInputs(RegionSuccessor successor) {
+    if (auto* region = successor.getSuccessor()) {
+        return region->getArguments();
+    }
+    return getResults();
+}
+
 LogicalResult WhileOp::verifyRegions() {
-    auto inValues = getInValues();
-    auto beforeArgs = getBefore().getArguments();
-    if (beforeArgs.size() != inValues.size()) {
-        return emitOpError("mismatch in number of block arguments and input values");
+    auto operands = getBefore().front().getTerminator()->getOperands();
+    if (operands.empty() || !operands.front().getType().isSignlessInteger(1)) {
+        return emitOpError("before region must yield an i1 condition first");
     }
-    for (auto i = 0; i < beforeArgs.size(); ++i) {
-        if (inValues[i].getType() != beforeArgs[i].getType()) {
-            return emitOpError() << "type mismatch between " << i
-                                 << "th block argument and output value";
-        }
-    }
-
-    auto outValues = getOutValues();
-    auto afterArgs = getAfter().getArguments();
-    if (afterArgs.size() != outValues.size()) {
-        return emitOpError("mismatch in number of block arguments and output values");
-    }
-    for (auto i = 0; i < afterArgs.size(); ++i) {
-        if (outValues[i].getType() != afterArgs[i].getType()) {
-            return emitOpError() << "type mismatch between " << i
-                                 << "th block argument and output value";
-        }
-    }
-
-    auto beforeYield = getBefore().front().getTerminator()->getOperands();
-    if (beforeYield.empty() || !beforeYield.front().getType().isSignlessInteger(1) ||
-        !llvm::equal(beforeYield.drop_front().getTypes(), outValues.getTypes())) {
-        return emitOpError("before region must yield an i1 condition followed by the result types");
-    }
-    if (!llvm::equal(getAfter().front().getTerminator()->getOperandTypes(), inValues.getTypes())) {
-        return emitOpError("after region must yield the loop input types");
-    }
-
     return success();
+}
+
+MutableOperandRange YieldOp::getMutableSuccessorOperands(RegionSuccessor /*successor*/) {
+    auto loop = dyn_cast<WhileOp>((*this)->getParentOp());
+    // The condition selects the successor but is not forwarded to it.
+    if (loop && (*this)->getParentRegion() == &loop.getBefore() && getNumOperands() != 0) {
+        return getOutValuesMutable().slice(1, getNumOperands() - 1);
+    }
+    return getOutValuesMutable();
 }
 
 //===----------------------------------------------------------------------===//

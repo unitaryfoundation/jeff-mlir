@@ -1,12 +1,16 @@
 #include "jeff/IR/JeffDialect.h"
+#include "jeff/IR/JeffOps.h"
 
 #include <gtest/gtest.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/raw_ostream.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/MLIRContext.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Parser/Parser.h>
+#include <mlir/Support/LLVM.h>
 #include <mlir/Support/LogicalResult.h>
 
 #include <string>
@@ -69,7 +73,19 @@ TEST_F(ForOpTest, WithArgsSingle) {
         return %r : i32
       }
     )MLIR";
-    ASSERT_TRUE(parseSourceString<ModuleOp>(src, &ctx));
+    auto module = parseSourceString<ModuleOp>(src, &ctx);
+    ASSERT_TRUE(module);
+    auto op = cast<jeff::ForOp>(module->lookupSymbol<func::FuncOp>("f").front().front());
+    RegionBranchInverseSuccessorMapping sources;
+    cast<RegionBranchOpInterface>(op.getOperation()).getSuccessorInputOperandMapping(sources);
+    auto& body = op.getBody();
+    EXPECT_FALSE(sources.contains(body.getArgument(0)));
+    for (Value input : {Value(body.getArgument(1)), Value(op.getResult(0))}) {
+        EXPECT_EQ(sources[input].size(), 2U);
+        EXPECT_TRUE(llvm::is_contained(sources[input], &op.getInValuesMutable()[0]));
+        EXPECT_TRUE(
+            llvm::is_contained(sources[input], &body.front().getTerminator()->getOpOperand(0)));
+    }
 }
 
 TEST_F(ForOpTest, WithArgsMultiple) {
