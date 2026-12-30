@@ -262,9 +262,11 @@ TEST_F(MetadataTest, PreservesStringTableIndicesWhenAddingMetadataNames) {
     const std::array<llvm::StringRef, 6> originalStrings{
         "main", "unused", "helper", "empty", "main", "mqt.input_name",
     };
+    // Five new names fill the table. The repeated key still fits.
+    llvm::SmallVector<llvm::StringRef> names(originalStrings.begin(), originalStrings.end());
+    names.resize(UINT16_MAX + 1U - 5, "unused");
     mlir::Builder builder(&context);
-    auto stringsAttr = builder.getStrArrayAttr(originalStrings);
-    (*moduleOp)->setAttr("jeff.strings", stringsAttr);
+    (*moduleOp)->setAttr("jeff.strings", builder.getStrArrayAttr(names));
     auto metadata = arbitraryMetadata();
     ASSERT_TRUE(mlir::succeeded(mlir::jeff::setMetadata(*moduleOp, metadata)));
     auto function = *moduleOp->getOps<mlir::func::FuncOp>().begin();
@@ -276,17 +278,22 @@ TEST_F(MetadataTest, PreservesStringTableIndicesWhenAddingMetadataNames) {
     capnp::FlatArrayMessageReader reader(words);
     auto jeffModule = reader.getRoot<jeff::Module>();
     auto strings = jeffModule.getStrings();
-    ASSERT_EQ(strings.size(), originalStrings.size() + 5);
+    ASSERT_EQ(strings.size(), names.size() + 5);
     for (unsigned i = 0; i < originalStrings.size(); ++i) {
         EXPECT_EQ(std::string(strings[i].begin(), strings[i].size()), originalStrings[i].str());
     }
     auto entries = jeffModule.getMetadata();
     ASSERT_EQ(entries.size(), 6);
-    EXPECT_EQ(entries[0].getName(), originalStrings.size());
+    EXPECT_EQ(entries[0].getName(), names.size());
+    EXPECT_EQ(entries[4].getName(), UINT16_MAX);
     EXPECT_EQ(entries[5].getName(), entries[0].getName());
     auto definition = jeffModule.getFunctions()[0].getDefinition();
     auto argument = definition.getValues()[definition.getBody().getSources()[0]];
     EXPECT_EQ(argument.getMetadata()[0].getName(), 5);
+
+    names.push_back("unused");
+    (*moduleOp)->setAttr("jeff.strings", builder.getStrArrayAttr(names));
+    EXPECT_EQ(serialize(*moduleOp).size(), 0);
 }
 
 TEST_F(MetadataTest, ReadsInputMetadataBySourceIndex) {
@@ -477,7 +484,7 @@ TEST_F(MetadataTest, InvalidPayloadDoesNotTruncateOutputFile) {
     std::filesystem::remove(path);
 }
 
-TEST_F(MetadataTest, PreservesMetadataThroughDirectMessageExchange) {
+TEST_F(MetadataTest, PreservesMetadataAndVersionThroughDirectMessageExchange) {
     auto original = makeModule();
     ASSERT_TRUE(original);
     auto metadata = arbitraryMetadata();
@@ -490,6 +497,10 @@ TEST_F(MetadataTest, PreservesMetadataThroughDirectMessageExchange) {
     {
         capnp::MallocMessageBuilder message(1, capnp::AllocationStrategy::FIXED_SIZE);
         ASSERT_TRUE(mlir::succeeded(serialize(*original, message)));
+        auto root = message.getRoot<jeff::Module>();
+        root.setVersion(65536);
+        root.setVersionMinor(65537);
+        root.setVersionPatch(UINT32_MAX);
         capnp::SegmentArrayMessageReader reader(message.getSegmentsForOutput());
         decoded = deserialize(&context, reader.getRoot<jeff::Module>());
     }
@@ -498,5 +509,10 @@ TEST_F(MetadataTest, PreservesMetadataThroughDirectMessageExchange) {
     auto decodedFunction = *decoded->getOps<mlir::func::FuncOp>().begin();
     EXPECT_EQ(getMetadata(decodedFunction.getArgument(0)), textMetadata("theta"));
     auto words = serialize(*decoded);
-    EXPECT_GT(words.size(), 0);
+    ASSERT_GT(words.size(), 0);
+    capnp::FlatArrayMessageReader reader(words);
+    auto root = reader.getRoot<jeff::Module>();
+    EXPECT_EQ(root.getVersion(), 65536U);
+    EXPECT_EQ(root.getVersionMinor(), 65537U);
+    EXPECT_EQ(root.getVersionPatch(), UINT32_MAX);
 }

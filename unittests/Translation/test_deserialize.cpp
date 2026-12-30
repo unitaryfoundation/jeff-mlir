@@ -3,8 +3,6 @@
 #include "jeff/Translation/Serialize.hpp"
 #include "test_utils.hpp"
 
-#include <capnp/any.h>
-#include <capnp/blob.h>
 #include <capnp/common.h>
 #include <capnp/list.h>
 #include <capnp/message.h>
@@ -77,23 +75,6 @@ class DeserializeErrorTest : public ::testing::Test {
     }
 };
 
-jeff::Value::Builder initInputMetadataModule(capnp::MallocMessageBuilder& message) {
-    auto jeffModule = message.initRoot<jeff::Module>();
-    auto strings = jeffModule.initStrings(2);
-    strings.set(0, "main");
-    strings.set(1, "vendor.input");
-    auto definition = jeffModule.initFunctions(1)[0].initDefinition();
-    auto value = definition.initValues(1)[0];
-    value.initType().setFloat(jeff::FloatPrecision::FLOAT64);
-    auto body = definition.initBody();
-    body.initSources(1).set(0, 0);
-    body.initOperations(0);
-    auto metadata = value.initMetadata(1)[0];
-    metadata.setName(1);
-    metadata.getValue().setAs<capnp::Text>("theta");
-    return value;
-}
-
 } // namespace
 
 TEST(DeserializeFromFileTest, ReturnsNullForMissingFile) {
@@ -129,11 +110,17 @@ TEST(DeserializeTest, DiagnosesMalformedBuffers) {
     EXPECT_FALSE(diagnostic.empty());
 }
 
-TEST_F(DeserializeErrorTest, RejectsMissingFunctions) {
-    capnp::MallocMessageBuilder missingFunctions;
-    auto missing = missingFunctions.initRoot<jeff::Module>();
-    missing.setVersionMinor(3);
-    checkRejected(missingFunctions, "No functions found");
+TEST_F(DeserializeErrorTest, RejectsInvalidModuleTables) {
+    capnp::MallocMessageBuilder message;
+    auto root = message.initRoot<jeff::Module>();
+    root.setVersionMinor(3);
+    checkRejected(message, "No functions found");
+
+    root.initFunctions(65537);
+    checkRejected(message, "Too many functions");
+    root.initFunctions(1);
+    root.initStrings(65537);
+    checkRejected(message, "Too many strings");
 }
 
 TEST_F(DeserializeErrorTest, RejectsUndefinedValues) {
@@ -166,10 +153,25 @@ TEST_F(DeserializeErrorTest, RejectsDuplicateFunctions) {
     checkRejected(duplicateFunctions, "Verification of MLIR module failed");
 }
 
-TEST_F(DeserializeErrorTest, RejectsOutOfBoundsMetadataNames) {
+TEST_F(DeserializeErrorTest, RejectsOutOfBoundsIndices) {
     capnp::MallocMessageBuilder message;
-    auto value = initInputMetadataModule(message);
-    value.getMetadata()[0].setName(2);
+    auto root = message.initRoot<jeff::Module>();
+    root.initStrings(1).set(0, "main");
+    auto function = root.initFunctions(1)[0];
+    auto definition = function.initDefinition();
+    auto value = definition.initValues(1)[0];
+    value.initType().setFloat(jeff::FloatPrecision::FLOAT64);
+    auto body = definition.initBody();
+    body.initSources(1).set(0, 0);
+    body.initOperations(0);
+
+    root.setEntrypoint(1);
+    checkRejected(message, "Entry point index out of bounds");
+    root.setEntrypoint(0);
+    function.setName(1);
+    checkRejected(message, "String index out of bounds");
+    function.setName(0);
+    value.initMetadata(1)[0].setName(1);
     checkRejected(message, "Metadata name index out of bounds");
 }
 
