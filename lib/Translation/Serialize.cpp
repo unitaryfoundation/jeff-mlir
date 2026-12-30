@@ -52,7 +52,7 @@ static void checkRank(mlir::RankedTensorType tensorType) {
 
 namespace {
 
-uint16_t tableIndex(size_t index) {
+uint16_t getTableIndex(size_t index) {
     KJ_REQUIRE(index <= UINT16_MAX, "Table index exceeds 16 bits") {}
     return static_cast<uint16_t>(index);
 }
@@ -82,7 +82,7 @@ struct SerializationContext {
                 llvm::cast<mlir::DictionaryAttr>(entry).getAs<mlir::StringAttr>("name").getValue();
             auto [it, inserted] = stringIds.try_emplace(name);
             if (inserted) {
-                it->second = tableIndex(strings.size());
+                it->second = getTableIndex(strings.size());
                 strings.push_back(name);
             }
         }
@@ -94,7 +94,7 @@ struct SerializationContext {
     explicit SerializationContext(mlir::ArrayAttr stringsAttr) {
         for (auto [i, attr] : llvm::enumerate(stringsAttr)) {
             auto str = llvm::cast<mlir::StringAttr>(attr).getValue();
-            stringIds[str] = tableIndex(i);
+            stringIds[str] = getTableIndex(i);
             strings.push_back(str);
         }
     }
@@ -1643,7 +1643,7 @@ mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuild
     // Build functions
     llvm::SmallVector<mlir::func::FuncOp> functions;
     for (auto func : moduleOp.getOps<mlir::func::FuncOp>()) {
-        ctx.funcs[func.getSymName()] = tableIndex(functions.size());
+        ctx.funcs[func.getSymName()] = getTableIndex(functions.size());
         functions.push_back(func);
     }
 
@@ -1668,16 +1668,17 @@ mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuild
     };
     const auto entryPoint = getUInt32("jeff.entrypoint");
     KJ_REQUIRE(entryPoint < numFunctions, "Entry point index out of bounds") {}
-    moduleBuilder.setEntrypoint(static_cast<uint16_t>(entryPoint));
-    moduleBuilder.setVersion(getUInt32("jeff.version"));
-    moduleBuilder.setVersionMinor(getUInt32("jeff.versionMinor"));
-    moduleBuilder.setVersionPatch(getUInt32("jeff.versionPatch"));
 
+    moduleBuilder.setEntrypoint(static_cast<uint16_t>(entryPoint));
     moduleBuilder.setTool(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.tool")).getValue().str());
 
     moduleBuilder.setToolVersion(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.toolVersion")).getValue().str());
+
+    moduleBuilder.setVersion(getUInt32("jeff.version"));
+    moduleBuilder.setVersionMinor(getUInt32("jeff.versionMinor"));
+    moduleBuilder.setVersionPatch(getUInt32("jeff.versionPatch"));
 
     // Write the string table after metadata has registered its names
     auto stringsBuilder = moduleBuilder.initStrings(ctx.strings.size());

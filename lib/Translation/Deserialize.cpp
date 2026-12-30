@@ -1610,8 +1610,9 @@ mlir::OwningOpRef<mlir::ModuleOp> deserializeModule(mlir::MLIRContext* context,
     mlir::OwningOpRef<mlir::ModuleOp> ownedModule(mlirModule);
     builder.setInsertionPointToStart(mlirModule.getBody());
 
-    // Get strings
     constexpr unsigned maxTableSize = UINT16_MAX + 1U;
+
+    // Get strings
     auto strings = jeffModule.getStrings();
     KJ_REQUIRE(strings.size() <= maxTableSize, "Too many strings") {}
     ctx.strings.reserve(strings.size());
