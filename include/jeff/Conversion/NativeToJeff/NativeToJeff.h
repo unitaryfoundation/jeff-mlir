@@ -20,9 +20,9 @@ namespace jeff {
  *
  * Array constants use their source types unless arrayConstantTypeConverter is provided. The
  * converter receives the source value and selects a static rank-one tensor with unchanged element
- * count and native jeff element types. Elements keep row-major order. Signless integers retain or
- * increase their width by zero extension; float types stay unchanged. Other patterns use native
- * operand and result types.
+ * count and native jeff element types. The converted array constant must fit in one Cap'n Proto
+ * list. Elements keep row-major order. Signless integers retain or increase their width by zero
+ * extension. Float types stay unchanged. Other patterns use native operand and result types.
  */
 void populateNativeToJeffConversionPatterns(
     RewritePatternSet& patterns, const TypeConverter* arrayConstantTypeConverter = nullptr);
