@@ -1672,10 +1672,8 @@ mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuild
     moduleBuilder.setEntrypoint(static_cast<uint16_t>(entryPoint));
     moduleBuilder.setTool(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.tool")).getValue().str());
-
     moduleBuilder.setToolVersion(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.toolVersion")).getValue().str());
-
     moduleBuilder.setVersion(getUInt32("jeff.version"));
     moduleBuilder.setVersionMinor(getUInt32("jeff.versionMinor"));
     moduleBuilder.setVersionPatch(getUInt32("jeff.versionPatch"));
