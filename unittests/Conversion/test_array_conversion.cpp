@@ -105,15 +105,12 @@ TEST(NativeArrayConstantConversion, PreservesOrderedBitPatterns) {
         *moduleOp, *expected, mlir::OperationEquivalence::IgnoreLocations));
 }
 
-TEST(NativeArrayConstantConversion, RejectsLossyConversion) {
+TEST(NativeArrayConstantConversion, RejectsUnrepresentableConstants) {
     mlir::MLIRContext context;
     context.loadDialect<mlir::arith::ArithDialect, mlir::jeff::JeffDialect>();
-    for (auto converted : {
-             mlir::RankedTensorType::get({2}, mlir::IntegerType::get(&context, 8)),
-             mlir::RankedTensorType::get({1}, mlir::IntegerType::get(&context, 16)),
-         }) {
-        auto moduleOp = mlir::parseSourceString<mlir::ModuleOp>(
-            "module { %0 = arith.constant dense<[256, -1]> : tensor<2xi16> }", &context);
+    auto expectFailure = [&](const char* source, mlir::RankedTensorType converted) {
+        SCOPED_TRACE(source);
+        auto moduleOp = mlir::parseSourceString<mlir::ModuleOp>(source, &context);
         ASSERT_TRUE(moduleOp);
         mlir::TypeConverter converter;
         converter.addConversion([&](mlir::RankedTensorType) { return converted; });
@@ -124,5 +121,13 @@ TEST(NativeArrayConstantConversion, RejectsLossyConversion) {
         target.addLegalDialect<mlir::jeff::JeffDialect>();
         EXPECT_TRUE(
             mlir::failed(mlir::applyPartialConversion(*moduleOp, target, std::move(patterns))));
-    }
+    };
+    mlir::OpBuilder builder(&context);
+    constexpr auto values = "module { %0 = arith.constant dense<[256, -1]> : tensor<2xi16> }";
+    expectFailure(values, mlir::RankedTensorType::get({2}, builder.getI8Type()));
+    expectFailure(values, mlir::RankedTensorType::get({1}, builder.getI16Type()));
+    expectFailure("module { %0 = arith.constant dense<1> : tensor<536870912xi8> }",
+                  mlir::RankedTensorType::get({536870912}, builder.getI8Type()));
+    expectFailure("module { %0 = arith.constant dense<1> : tensor<536870911xi32> }",
+                  mlir::RankedTensorType::get({536870911}, builder.getI64Type()));
 }
