@@ -14,6 +14,7 @@
 #include <mlir/IR/MLIRContext.h>
 #include <mlir/IR/OperationSupport.h>
 #include <mlir/IR/Value.h>
+#include <mlir/IR/Verifier.h>
 #include <mlir/Parser/Parser.h>
 #include <mlir/Pass/PassManager.h>
 #include <mlir/Support/LogicalResult.h>
@@ -24,6 +25,18 @@
 #include <utility>
 
 namespace fs = std::filesystem;
+
+TEST(NativeConversionTest, EmptyArrayCreation) {
+    mlir::MLIRContext context;
+    context.loadDialect<mlir::func::FuncDialect, mlir::jeff::JeffDialect>();
+    auto moduleOp =
+        deserializeFromFile(&context, (fs::path(TEST_INPUTS_DIR) / "empty_arrays.jeff").string());
+    ASSERT_TRUE(moduleOp);
+    mlir::PassManager pm(&context);
+    pm.addPass(mlir::createJeffToNative());
+    ASSERT_TRUE(pm.run(*moduleOp).succeeded());
+    EXPECT_TRUE(mlir::succeeded(mlir::verify(*moduleOp)));
+}
 
 TEST(NativeConversionTest, ZeroArrayValues) {
     mlir::MLIRContext context;

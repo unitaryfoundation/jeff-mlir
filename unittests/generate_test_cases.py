@@ -1814,6 +1814,15 @@ def generate_function_calls() -> None:
 
 
 @register_generator
+def generate_empty_arrays() -> None:
+    ints = JeffOp("intArray", "create", [], [JeffValue(IntArrayType(8, 0))])
+    floats = JeffOp("floatArray", "create", [], [JeffValue(FloatArrayType(32, 0))])
+    _create_and_write_module(
+        [ints, floats], "empty_arrays.jeff", ints.outputs + floats.outputs
+    )
+
+
+@register_generator
 def generate_bell_pair() -> None:
     alloc1 = qubit_alloc()
     alloc2 = qubit_alloc()

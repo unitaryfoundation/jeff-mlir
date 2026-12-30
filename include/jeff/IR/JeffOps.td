@@ -1547,9 +1547,19 @@ def IntToFloatUOp : Int_Op<"int_to_float_u", []> {
 // IntArray operations.
 //===----------------------------------------------------------------------===//
 
+def ArrayLengthMatches : PredOpTrait<
+    "the element count matches the static array length",
+    CPred<"getType().isDynamicDim(0) || "
+          "getType().getDimSize(0) == static_cast<int64_t>(getInArray().size())">>;
+
+def ArrayElementTypesMatch : PredOpTrait<
+    "all operands have the array element type",
+    CPred<"::llvm::all_of(getInArray().getTypes(), [this](::mlir::Type type) { "
+          "return type == getType().getElementType(); })">>;
+
 class IntArray_Op<string mnemonic, list<Trait> traits = []> : Jeff_Op<mnemonic, traits # [IntArrayOperation]>;
 
-def IntArrayConst1Op : IntArray_Op<"int_array_const1", [Pure]> {
+def IntArrayConst1Op : IntArray_Op<"int_array_const1", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1567,7 +1577,7 @@ def IntArrayConst1Op : IntArray_Op<"int_array_const1", [Pure]> {
     }];
 }
 
-def IntArrayConst8Op : IntArray_Op<"int_array_const8", [Pure]> {
+def IntArrayConst8Op : IntArray_Op<"int_array_const8", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1585,7 +1595,7 @@ def IntArrayConst8Op : IntArray_Op<"int_array_const8", [Pure]> {
     }];
 }
 
-def IntArrayConst16Op : IntArray_Op<"int_array_const16", [Pure]> {
+def IntArrayConst16Op : IntArray_Op<"int_array_const16", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1603,7 +1613,7 @@ def IntArrayConst16Op : IntArray_Op<"int_array_const16", [Pure]> {
     }];
 }
 
-def IntArrayConst32Op : IntArray_Op<"int_array_const32", [Pure]> {
+def IntArrayConst32Op : IntArray_Op<"int_array_const32", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1621,7 +1631,7 @@ def IntArrayConst32Op : IntArray_Op<"int_array_const32", [Pure]> {
     }];
 }
 
-def IntArrayConst64Op : IntArray_Op<"int_array_const64", [Pure]> {
+def IntArrayConst64Op : IntArray_Op<"int_array_const64", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1717,7 +1727,9 @@ def IntArrayLengthOp : IntArray_Op<"int_array_length", []> {
     }];
 }
 
-def IntArrayCreateOp : IntArray_Op<"int_array_create", []> {
+def IntArrayCreateOp : IntArray_Op<"int_array_create", [
+    ArrayLengthMatches, ArrayElementTypesMatch
+]> {
     let summary = "";
     let description = [{}];
 
@@ -1731,7 +1743,7 @@ def IntArrayCreateOp : IntArray_Op<"int_array_create", []> {
 
     // %array = jeff.int_array_create %0, %1, %2 : i64, i64, i64 -> tensor<?xi64>
     let assemblyFormat = [{
-        $in_array attr-dict `:` type($in_array) `->` type($out_array)
+        ($in_array^)? attr-dict (`:` type($in_array)^)? `->` type($out_array)
     }];
 }
 
@@ -1953,7 +1965,7 @@ def FloatToUIntOp : Float_Op<"float_to_u_int", []> {
 
 class FloatArray_Op<string mnemonic, list<Trait> traits = []> : Jeff_Op<mnemonic, traits # [FloatArrayOperation]>;
 
-def FloatArrayConst32Op : FloatArray_Op<"float_array_const32", [Pure]> {
+def FloatArrayConst32Op : FloatArray_Op<"float_array_const32", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -1971,7 +1983,7 @@ def FloatArrayConst32Op : FloatArray_Op<"float_array_const32", [Pure]> {
     }];
 }
 
-def FloatArrayConst64Op : FloatArray_Op<"float_array_const64", [Pure]> {
+def FloatArrayConst64Op : FloatArray_Op<"float_array_const64", [Pure, ArrayLengthMatches]> {
     let summary = "";
     let description = [{}];
 
@@ -2067,7 +2079,9 @@ def FloatArrayLengthOp : FloatArray_Op<"float_array_length", []> {
     }];
 }
 
-def FloatArrayCreateOp : FloatArray_Op<"float_array_create", []> {
+def FloatArrayCreateOp : FloatArray_Op<"float_array_create", [
+    ArrayLengthMatches, ArrayElementTypesMatch
+]> {
     let summary = "";
     let description = [{}];
 
@@ -2081,7 +2095,7 @@ def FloatArrayCreateOp : FloatArray_Op<"float_array_create", []> {
 
     // %array = jeff.float_array_create %0, %1, %2 : f64, f64, f64 -> tensor<?xf64>
     let assemblyFormat = [{
-        $in_array attr-dict `:` type($in_array) `->` type($out_array)
+        ($in_array^)? attr-dict (`:` type($in_array)^)? `->` type($out_array)
     }];
 }
 

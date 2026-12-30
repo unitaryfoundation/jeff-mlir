@@ -772,7 +772,7 @@ void deserializeIntArrayConst1(mlir::ImplicitLocOpBuilder& builder,
         inArray.push_back(static_cast<bool>(value));
     }
     auto inArrayAttr = mlir::DenseBoolArrayAttr::get(builder.getContext(), inArray);
-    auto tensorType = mlir::RankedTensorType::get({ctx.getLength(outputs[0])}, builder.getI1Type());
+    auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));
     auto op = mlir::jeff::IntArrayConst1Op::create(builder, tensorType, inArrayAttr);
     ctx.setValue(outputs[0], op.getOutArray());
 }
@@ -789,8 +789,7 @@ void deserializeIntArrayConst1(mlir::ImplicitLocOpBuilder& builder,
             inArray.push_back(static_cast<int##BIT_WIDTH##_t>(value));                             \
         }                                                                                          \
         auto inArrayAttr = mlir::DenseI##BIT_WIDTH##ArrayAttr::get(builder.getContext(), inArray); \
-        auto tensorType = mlir::RankedTensorType::get({ctx.getLength(outputs[0])},                 \
-                                                      builder.getI##BIT_WIDTH##Type());            \
+        auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));                   \
         auto op =                                                                                  \
             mlir::jeff::IntArrayConst##BIT_WIDTH##Op::create(builder, tensorType, inArrayAttr);    \
         ctx.setValue(outputs[0], op.getOutArray());                                                \
@@ -853,8 +852,7 @@ void deserializeIntArrayCreate(mlir::ImplicitLocOpBuilder& builder,
     for (auto input : inputs) {
         inArray.push_back(ctx.getValue(input));
     }
-    auto tensorType =
-        mlir::RankedTensorType::get({ctx.getLength(outputs[0])}, ctx.getValue(inputs[0]).getType());
+    auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));
     auto op = mlir::jeff::IntArrayCreateOp::create(builder, tensorType, inArray);
     ctx.setValue(outputs[0], op.getOutArray());
 }
@@ -1083,8 +1081,7 @@ void deserializeFloatArrayConst32(mlir::ImplicitLocOpBuilder& builder,
         inArray.push_back(static_cast<float>(value));
     }
     auto inArrayAttr = mlir::DenseF32ArrayAttr::get(builder.getContext(), inArray);
-    auto tensorType =
-        mlir::RankedTensorType::get({ctx.getLength(outputs[0])}, builder.getF32Type());
+    auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));
     auto op = mlir::jeff::FloatArrayConst32Op::create(builder, tensorType, inArrayAttr);
     ctx.setValue(outputs[0], op.getOutArray());
 }
@@ -1099,8 +1096,7 @@ void deserializeFloatArrayConst64(mlir::ImplicitLocOpBuilder& builder,
         inArray.push_back(static_cast<double>(value));
     }
     auto inArrayAttr = mlir::DenseF64ArrayAttr::get(builder.getContext(), inArray);
-    auto tensorType =
-        mlir::RankedTensorType::get({ctx.getLength(outputs[0])}, builder.getF64Type());
+    auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));
     auto op = mlir::jeff::FloatArrayConst64Op::create(builder, tensorType, inArrayAttr);
     ctx.setValue(outputs[0], op.getOutArray());
 }
@@ -1165,8 +1161,7 @@ void deserializeFloatArrayCreate(mlir::ImplicitLocOpBuilder& builder,
     for (auto input : inputs) {
         inArray.push_back(ctx.getValue(input));
     }
-    auto tensorType =
-        mlir::RankedTensorType::get({ctx.getLength(outputs[0])}, ctx.getValue(inputs[0]).getType());
+    auto tensorType = deserializeType(builder, ctx.getJeffType(outputs[0]));
     auto op = mlir::jeff::FloatArrayCreateOp::create(builder, tensorType, inArray);
     ctx.setValue(outputs[0], op.getOutArray());
 }
