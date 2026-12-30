@@ -14,7 +14,7 @@ namespace {
 
 using WhileOpTest = OpTest;
 
-constexpr llvm::StringLiteral MULTIPLE_RESULTS = R"(
+constexpr llvm::StringLiteral TWO_RESULTS = R"(
     func.func @f(%a: i32, %b: i64, %pred: i1) -> (i32, i64) {
       %r1, %r2 = jeff.while : (i32, i64, i1) -> (i32, i64) args(%x = %a, %y = %b, %p = %pred) {
         jeff.yield %p, %x, %y : i1, i32, i64
@@ -48,7 +48,7 @@ TEST_F(WhileOpTest, RoundTripsCarriedValues) {
         } args(%y, %q) { jeff.yield %y, %q : i32, i1 }
         return %r1 : i32
       })");
-    checkRoundTrip(MULTIPLE_RESULTS);
+    checkRoundTrip(TWO_RESULTS);
 }
 
 TEST_F(WhileOpTest, RoundTripsNestedLoops) {
@@ -99,15 +99,18 @@ TEST_F(WhileOpTest, RejectsWrongConditionType) {
 }
 
 TEST_F(WhileOpTest, ForwardsValuesAndSkipsCondition) {
-    auto moduleOp = parse(MULTIPLE_RESULTS);
+    auto moduleOp = parse(TWO_RESULTS);
     ASSERT_TRUE(moduleOp);
     auto op = cast<WhileOp>(moduleOp->lookupSymbol<func::FuncOp>("f").front().front());
     auto sources = getSources(op);
     auto* condition = op.getBefore().front().getTerminator();
     auto* backedge = op.getAfter().front().getTerminator();
-    EXPECT_EQ(sources[op.getAfter().getArgument(0)],
-              SmallVector<OpOperand*>{&condition->getOpOperand(1)});
-    EXPECT_EQ(sources[op.getResult(1)], SmallVector<OpOperand*>{&condition->getOpOperand(2)});
+    for (auto [i, result] : llvm::enumerate(op.getResults())) {
+        SCOPED_TRACE(i);
+        const SmallVector<OpOperand*> expected{&condition->getOpOperand(i + 1)};
+        EXPECT_EQ(sources[op.getAfter().getArgument(i)], expected);
+        EXPECT_EQ(sources[result], expected);
+    }
     auto& predicate = sources[op.getBefore().getArgument(2)];
     EXPECT_EQ(predicate.size(), 2U);
     EXPECT_TRUE(llvm::is_contained(predicate, &op.getInValuesMutable()[2]));

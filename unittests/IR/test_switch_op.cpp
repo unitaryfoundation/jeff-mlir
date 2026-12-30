@@ -14,12 +14,13 @@ namespace {
 
 using SwitchOpTest = OpTest;
 
-constexpr llvm::StringLiteral SINGLE_RESULT = R"(
-    func.func @f(%sel: i32, %a: i32, %b: i64, %p: i1) -> i1 {
-      %r = jeff.switch (%sel, %a, %b, %p) : (i32, i32, i64, i1) -> (i1)
-      case 0 args(%x, %y, %q) { jeff.yield %q : i1 }
-      default args(%x, %y, %q) { jeff.yield %q : i1 }
-      return %r : i1
+constexpr llvm::StringLiteral TWO_RESULTS = R"(
+    func.func @f(%s: i32, %a: i32, %b: i64, %c: i32) -> (i32, i64) {
+      %r1, %r2 = jeff.switch (%s, %a, %b, %c) : (i32, i32, i64, i32) -> (i32, i64)
+      case 0 args(%x, %y, %z) { jeff.yield %x, %y : i32, i64 }
+      case 1 args(%x, %y, %z) { jeff.yield %z, %y : i32, i64 }
+      default args(%x, %y, %z) { jeff.yield %x, %y : i32, i64 }
+      return %r1, %r2 : i32, i64
     })";
 
 TEST_F(SwitchOpTest, RoundTripsOptionalBranches) {
@@ -40,15 +41,14 @@ TEST_F(SwitchOpTest, RoundTripsOptionalBranches) {
 }
 
 TEST_F(SwitchOpTest, RoundTripsInputsAndResults) {
-    checkRoundTrip(SINGLE_RESULT);
     checkRoundTrip(R"(
-      func.func @f(%s: i32, %a: i32, %b: i64) -> (i32, i64) {
-        %r1, %r2 = jeff.switch (%s, %a, %b) : (i32, i32, i64) -> (i32, i64)
-        case 0 args(%x, %y) { jeff.yield %x, %y : i32, i64 }
-        case 1 args(%x, %y) { jeff.yield %x, %y : i32, i64 }
-        default args(%x, %y) { jeff.yield %x, %y : i32, i64 }
-        return %r1, %r2 : i32, i64
+      func.func @f(%sel: i32, %a: i32, %b: i64, %p: i1) -> i1 {
+        %r = jeff.switch (%sel, %a, %b, %p) : (i32, i32, i64, i1) -> (i1)
+        case 0 args(%x, %y, %q) { jeff.yield %q : i1 }
+        default args(%x, %y, %q) { jeff.yield %q : i1 }
+        return %r : i1
       })");
+    checkRoundTrip(TWO_RESULTS);
 }
 
 TEST_F(SwitchOpTest, RoundTripsNestedSwitches) {
@@ -104,16 +104,22 @@ TEST_F(SwitchOpTest, RejectsMismatchedYieldInUnreachableDefault) {
 }
 
 TEST_F(SwitchOpTest, ForwardsInputsAndBranchYields) {
-    auto moduleOp = parse(SINGLE_RESULT);
+    auto moduleOp = parse(TWO_RESULTS);
     ASSERT_TRUE(moduleOp);
     auto op = cast<SwitchOp>(moduleOp->lookupSymbol<func::FuncOp>("f").front().front());
     auto sources = getSources(op);
-    EXPECT_EQ(sources[op.getResult(0)].size(), 2U);
     for (auto& region : op->getRegions()) {
-        EXPECT_EQ(sources[region.getArgument(2)],
-                  SmallVector<OpOperand*>{&op.getInValuesMutable()[2]});
-        EXPECT_TRUE(llvm::is_contained(sources[op.getResult(0)],
-                                       &region.front().getTerminator()->getOpOperand(0)));
+        for (auto [i, arg] : llvm::enumerate(region.getArguments())) {
+            EXPECT_EQ(sources[arg], SmallVector<OpOperand*>{&op.getInValuesMutable()[i]});
+        }
+    }
+    for (auto [i, result] : llvm::enumerate(op.getResults())) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(sources[result].size(), 3U);
+        for (auto& region : op->getRegions()) {
+            auto* yield = region.front().getTerminator();
+            EXPECT_TRUE(llvm::is_contained(sources[result], &yield->getOpOperand(i)));
+        }
     }
 }
 

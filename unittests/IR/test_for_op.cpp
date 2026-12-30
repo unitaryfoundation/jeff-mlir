@@ -13,12 +13,12 @@ namespace {
 
 using ForOpTest = OpTest;
 
-constexpr llvm::StringLiteral CARRIED_VALUE = R"(
-    func.func @f(%lo: i32, %hi: i32, %s: i32, %init: i32) -> i32 {
-      %r = jeff.for %i = %lo to %hi step %s args(%acc = %init) -> (i32) : i32 {
-        jeff.yield %acc : i32
+constexpr llvm::StringLiteral TWO_RESULTS = R"(
+    func.func @f(%lo: i32, %hi: i32, %s: i32, %a: i32, %b: i64) -> (i32, i64) {
+      %r1, %r2 = jeff.for %i = %lo to %hi step %s args(%x = %a, %y = %b) -> (i32, i64) : i32 {
+        jeff.yield %x, %y : i32, i64
       }
-      return %r : i32
+      return %r1, %r2 : i32, i64
     })";
 
 TEST_F(ForOpTest, RoundTripsEmptyBody) {
@@ -32,14 +32,14 @@ TEST_F(ForOpTest, RoundTripsEmptyBody) {
 }
 
 TEST_F(ForOpTest, RoundTripsCarriedValues) {
-    checkRoundTrip(CARRIED_VALUE);
     checkRoundTrip(R"(
-      func.func @f(%lo: i32, %hi: i32, %s: i32, %a: i32, %b: i64) -> (i32, i64) {
-        %r1, %r2 = jeff.for %i = %lo to %hi step %s args(%x = %a, %y = %b) -> (i32, i64) : i32 {
-          jeff.yield %x, %y : i32, i64
+      func.func @f(%lo: i32, %hi: i32, %s: i32, %init: i32) -> i32 {
+        %r = jeff.for %i = %lo to %hi step %s args(%acc = %init) -> (i32) : i32 {
+          jeff.yield %acc : i32
         }
-        return %r1, %r2 : i32, i64
+        return %r : i32
       })");
+    checkRoundTrip(TWO_RESULTS);
 }
 
 TEST_F(ForOpTest, RoundTripsNestedLoops) {
@@ -94,18 +94,21 @@ TEST_F(ForOpTest, RejectsSurplusBodyYield) {
     checkVerifyFailure("%n: i32", "jeff.for %i = %n to %n step %n : i32 { jeff.yield %i : i32 }");
 }
 
-TEST_F(ForOpTest, ForwardsInitialValueAndYield) {
-    auto moduleOp = parse(CARRIED_VALUE);
+TEST_F(ForOpTest, ForwardsInitialValuesAndYields) {
+    auto moduleOp = parse(TWO_RESULTS);
     ASSERT_TRUE(moduleOp);
     auto op = cast<ForOp>(moduleOp->lookupSymbol<func::FuncOp>("f").front().front());
     auto sources = getSources(op);
     auto& body = op.getBody();
+    auto* yield = body.front().getTerminator();
     EXPECT_FALSE(sources.contains(body.getArgument(0)));
-    for (Value input : {Value(body.getArgument(1)), Value(op.getResult(0))}) {
-        EXPECT_EQ(sources[input].size(), 2U);
-        EXPECT_TRUE(llvm::is_contained(sources[input], &op.getInValuesMutable()[0]));
-        EXPECT_TRUE(
-            llvm::is_contained(sources[input], &body.front().getTerminator()->getOpOperand(0)));
+    for (auto [i, result] : llvm::enumerate(op.getResults())) {
+        SCOPED_TRACE(i);
+        for (Value input : {Value(body.getArgument(i + 1)), Value(result)}) {
+            EXPECT_EQ(sources[input].size(), 2U);
+            EXPECT_TRUE(llvm::is_contained(sources[input], &op.getInValuesMutable()[i]));
+            EXPECT_TRUE(llvm::is_contained(sources[input], &yield->getOpOperand(i)));
+        }
     }
 }
 
