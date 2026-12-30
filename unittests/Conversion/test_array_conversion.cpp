@@ -2,6 +2,7 @@
 #include "jeff/Conversion/NativeToJeff/NativeToJeff.h"
 #include "jeff/IR/JeffDialect.h"
 #include "jeff/Translation/Deserialize.hpp"
+#include "jeff/Translation/Serialize.hpp"
 
 #include <gtest/gtest.h>
 #include <llvm/Support/Casting.h>
@@ -14,6 +15,7 @@
 #include <mlir/IR/MLIRContext.h>
 #include <mlir/IR/OperationSupport.h>
 #include <mlir/IR/Value.h>
+#include <mlir/IR/Verifier.h>
 #include <mlir/Parser/Parser.h>
 #include <mlir/Pass/PassManager.h>
 #include <mlir/Support/LogicalResult.h>
@@ -24,6 +26,32 @@
 #include <utility>
 
 namespace fs = std::filesystem;
+
+TEST(NativeConversionTest, EmptyArrayCreation) {
+    mlir::MLIRContext context;
+    context.loadDialect<mlir::func::FuncDialect, mlir::jeff::JeffDialect>();
+    auto moduleOp = mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module attributes {
+      jeff.strings = ["main"], jeff.entrypoint = 0 : ui16,
+      jeff.tool = "test", jeff.toolVersion = "test",
+      jeff.version = 0 : ui32, jeff.versionMinor = 3 : ui32, jeff.versionPatch = 1 : ui32
+    } {
+      func.func @main() -> (tensor<0xi8>, tensor<0xf32>) {
+        %i = jeff.int_array_create -> tensor<0xi8>
+        %f = jeff.float_array_create -> tensor<0xf32>
+        return %i, %f : tensor<0xi8>, tensor<0xf32>
+      }
+    })mlir",
+                                                            &context);
+    ASSERT_TRUE(moduleOp);
+    auto words = serialize(*moduleOp);
+    ASSERT_GT(words.size(), 0);
+    moduleOp = deserialize(&context, words);
+    ASSERT_TRUE(moduleOp);
+    mlir::PassManager pm(&context);
+    pm.addPass(mlir::createJeffToNative());
+    ASSERT_TRUE(pm.run(*moduleOp).succeeded());
+    EXPECT_TRUE(mlir::succeeded(mlir::verify(*moduleOp)));
+}
 
 TEST(NativeConversionTest, ZeroArrayValues) {
     mlir::MLIRContext context;

@@ -1,7 +1,9 @@
 set(test_name "jeff-mlir-ir-test")
 
 if(NOT TARGET ${test_name})
-    add_executable(${test_name} test_for_op.cpp test_switch_op.cpp test_while_op.cpp)
+    add_executable(
+        ${test_name} test_array_ops.cpp test_for_op.cpp test_switch_op.cpp test_while_op.cpp
+    )
 
     target_link_libraries(
         ${test_name}

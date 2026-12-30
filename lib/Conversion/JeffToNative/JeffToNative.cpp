@@ -451,7 +451,7 @@ template <typename JeffOp> struct ConvertJeffArrayCreateOp final : OpConversionP
             return rewriter.notifyMatchFailure(
                 op, "*ArrayCreateOps with dynamic length are not supported");
         }
-        rewriter.replaceOpWithNewOp<tensor::FromElementsOp>(op, adaptor.getInArray());
+        rewriter.replaceOpWithNewOp<tensor::FromElementsOp>(op, op.getType(), adaptor.getInArray());
         return success();
     }
 };
