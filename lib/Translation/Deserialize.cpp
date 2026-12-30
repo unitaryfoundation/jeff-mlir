@@ -46,7 +46,7 @@ namespace {
 struct DeserializationContext {
     llvm::DenseMap<uint32_t, mlir::Value> values;
     capnp::List<jeff::Value>::Reader jeffValues;
-    llvm::DenseMap<uint16_t, mlir::func::FuncOp> funcs;
+    llvm::SmallVector<mlir::func::FuncOp> funcs;
     llvm::SmallVector<std::string> strings;
     mlir::LogicalResult result = mlir::success();
 
@@ -83,21 +83,9 @@ struct DeserializationContext {
         deserializeMetadata(value, jeffValues[id].getMetadata(), value.getLoc());
     }
 
-    mlir::func::FuncOp getFunc(uint16_t id) {
-        auto it = funcs.find(id);
-        if (it == funcs.end()) {
-            llvm::errs() << "Function " << id << " not found\n";
-            KJ_FAIL_REQUIRE("Function not found") {}
-        }
-        return it->second;
-    }
-
-    void setFunc(uint16_t id, mlir::func::FuncOp func) {
-        if (funcs.contains(id)) {
-            llvm::errs() << "Function " << id << " already exists\n";
-            KJ_FAIL_REQUIRE("Function already exists") {}
-        }
-        funcs[id] = func;
+    [[nodiscard]] llvm::StringRef getString(uint16_t id) const {
+        KJ_REQUIRE(id < strings.size(), "String index out of bounds") {}
+        return strings[id];
     }
 
     [[nodiscard]] jeff::Type::Reader getJeffType(uint32_t id) const {
@@ -337,7 +325,7 @@ void deserializeCustom(mlir::ImplicitLocOpBuilder& builder, const jeff::Op::Read
     const auto outputs = operation.getOutputs();
     const auto gate = operation.getInstruction().getQubit().getGate();
     const auto custom = gate.getCustom();
-    const auto name = ctx.strings[custom.getName()];
+    const auto name = ctx.getString(custom.getName());
     const auto numControls = gate.getControlQubits();
     const auto numTargets = custom.getNumQubits();
     const auto numQubits = static_cast<uint32_t>(numTargets + numControls);
@@ -1364,8 +1352,9 @@ void deserializeFunc(mlir::ImplicitLocOpBuilder& builder, const jeff::Op::Reader
                      DeserializationContext& ctx) {
     const auto inputs = operation.getInputs();
     const auto outputs = operation.getOutputs();
-    const auto func = operation.getInstruction().getFunc();
-    auto mlirFunc = ctx.getFunc(func.getFuncCall());
+    const auto callee = operation.getInstruction().getFunc().getFuncCall();
+    KJ_REQUIRE(callee < ctx.funcs.size(), "Function index out of bounds") {}
+    auto mlirFunc = ctx.funcs[callee];
     llvm::SmallVector<mlir::Value> mlirInputs;
     mlirInputs.reserve(inputs.size());
     for (const auto input : inputs) {
@@ -1527,7 +1516,7 @@ auto deserializeOperations(mlir::ImplicitLocOpBuilder& builder,
 }
 
 void deserializeFunctionSignature(mlir::ImplicitLocOpBuilder& builder,
-                                  const jeff::Function::Reader& function, uint16_t functionId,
+                                  const jeff::Function::Reader& function,
                                   DeserializationContext& ctx) {
     // Get function definition
     const auto definition = function.getDefinition();
@@ -1564,10 +1553,10 @@ void deserializeFunctionSignature(mlir::ImplicitLocOpBuilder& builder,
     }
 
     // Create function
-    const auto funcName = ctx.strings[function.getName()];
+    const auto funcName = ctx.getString(function.getName());
     auto funcType = builder.getFunctionType(sourceTypes, targetTypes);
     auto func = mlir::func::FuncOp::create(builder, funcName, funcType);
-    ctx.setFunc(functionId, func);
+    ctx.funcs.push_back(func);
 
     ctx.deserializeMetadata(func, function.getMetadata(), builder.getLoc());
 }
@@ -1622,7 +1611,9 @@ mlir::OwningOpRef<mlir::ModuleOp> deserializeModule(mlir::MLIRContext* context,
     builder.setInsertionPointToStart(mlirModule.getBody());
 
     // Get strings
+    constexpr unsigned maxTableSize = UINT16_MAX + 1U;
     auto strings = jeffModule.getStrings();
+    KJ_REQUIRE(strings.size() <= maxTableSize, "Too many strings") {}
     ctx.strings.reserve(strings.size());
     for (auto string : strings) {
         ctx.strings.emplace_back(string.begin(), string.size());
@@ -1633,17 +1624,18 @@ mlir::OwningOpRef<mlir::ModuleOp> deserializeModule(mlir::MLIRContext* context,
         KJ_FAIL_REQUIRE("No functions found in module") {}
     }
     const auto functions = jeffModule.getFunctions();
+    KJ_REQUIRE(functions.size() <= maxTableSize, "Too many functions") {}
+    const auto entryPoint = jeffModule.getEntrypoint();
+    KJ_REQUIRE(entryPoint < functions.size(), "Entry point index out of bounds") {}
     ctx.funcs.reserve(functions.size());
 
     // Register every signature before reading bodies so calls can reference later functions
-    uint16_t functionId = 0;
     for (const auto function : functions) {
-        deserializeFunctionSignature(builder, function, functionId++, ctx);
+        deserializeFunctionSignature(builder, function, ctx);
     }
 
-    functionId = 0;
-    for (const auto function : functions) {
-        deserializeFunctionBody(builder, function, ctx.getFunc(functionId++), ctx);
+    for (unsigned i = 0; i < functions.size(); ++i) {
+        deserializeFunctionBody(builder, functions[i], ctx.funcs[i], ctx);
     }
 
     // Set metadata
@@ -1652,10 +1644,8 @@ mlir::OwningOpRef<mlir::ModuleOp> deserializeModule(mlir::MLIRContext* context,
         return {};
     }
 
-    auto uint16Type = builder.getIntegerType(16, false);
-
-    const auto entryPoint = jeffModule.getEntrypoint();
-    mlirModule->setAttr("jeff.entrypoint", builder.getIntegerAttr(uint16Type, entryPoint));
+    mlirModule->setAttr("jeff.entrypoint",
+                        builder.getIntegerAttr(builder.getIntegerType(16, false), entryPoint));
 
     llvm::SmallVector<llvm::StringRef> stringRefs;
     stringRefs.reserve(ctx.strings.size());
@@ -1670,14 +1660,13 @@ mlir::OwningOpRef<mlir::ModuleOp> deserializeModule(mlir::MLIRContext* context,
     const auto toolVersion = std::string_view(jeffModule.getToolVersion().cStr());
     mlirModule->setAttr("jeff.toolVersion", builder.getStringAttr(toolVersion));
 
-    const auto jeffVersion = jeffModule.getVersion();
-    mlirModule->setAttr("jeff.version", builder.getIntegerAttr(uint16Type, jeffVersion));
-
-    const auto jeffVersionMinor = jeffModule.getVersionMinor();
-    mlirModule->setAttr("jeff.versionMinor", builder.getIntegerAttr(uint16Type, jeffVersionMinor));
-
-    const auto jeffVersionPatch = jeffModule.getVersionPatch();
-    mlirModule->setAttr("jeff.versionPatch", builder.getIntegerAttr(uint16Type, jeffVersionPatch));
+    auto uint32Type = builder.getIntegerType(32, false);
+    mlirModule->setAttr("jeff.version",
+                        builder.getIntegerAttr(uint32Type, jeffModule.getVersion()));
+    mlirModule->setAttr("jeff.versionMinor",
+                        builder.getIntegerAttr(uint32Type, jeffModule.getVersionMinor()));
+    mlirModule->setAttr("jeff.versionPatch",
+                        builder.getIntegerAttr(uint32Type, jeffModule.getVersionPatch()));
 
     if (mlir::verify(mlirModule).failed()) {
         llvm::errs() << "Verification of MLIR module failed\n";

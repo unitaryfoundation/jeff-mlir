@@ -12,6 +12,7 @@
 #include <jeff.capnp.h>
 #include <kj/array.h>
 #include <kj/common.h>
+#include <kj/debug.h>
 #include <kj/exception.h>
 #include <kj/io.h>
 #include <llvm/ADT/DenseMap.h>
@@ -51,6 +52,11 @@ static void checkRank(mlir::RankedTensorType tensorType) {
 
 namespace {
 
+uint16_t tableIndex(size_t index) {
+    KJ_REQUIRE(index <= UINT16_MAX, "Table index exceeds 16 bits") {}
+    return static_cast<uint16_t>(index);
+}
+
 struct SerializationContext {
     llvm::DenseMap<mlir::Value, uint32_t> values;
     llvm::StringMap<uint16_t> funcs;
@@ -74,7 +80,9 @@ struct SerializationContext {
         for (auto entry : *metadata) {
             auto name =
                 llvm::cast<mlir::DictionaryAttr>(entry).getAs<mlir::StringAttr>("name").getValue();
-            if (stringIds.try_emplace(name, static_cast<uint16_t>(strings.size())).second) {
+            auto [it, inserted] = stringIds.try_emplace(name);
+            if (inserted) {
+                it->second = tableIndex(strings.size());
                 strings.push_back(name);
             }
         }
@@ -86,7 +94,7 @@ struct SerializationContext {
     explicit SerializationContext(mlir::ArrayAttr stringsAttr) {
         for (auto [i, attr] : llvm::enumerate(stringsAttr)) {
             auto str = llvm::cast<mlir::StringAttr>(attr).getValue();
-            stringIds[str] = static_cast<uint16_t>(i);
+            stringIds[str] = tableIndex(i);
             strings.push_back(str);
         }
     }
@@ -103,19 +111,13 @@ struct SerializationContext {
 
     uint16_t getFuncId(llvm::StringRef funcName) {
         auto it = funcs.find(funcName);
-        if (it == funcs.end()) {
-            llvm::errs() << "Function " << funcName << " not found\n";
-            llvm::report_fatal_error("Function not found");
-        }
+        KJ_REQUIRE(it != funcs.end(), "Function not found", funcName.str()) {}
         return it->second;
     }
 
     uint16_t getStringId(llvm::StringRef str) {
         auto it = stringIds.find(str);
-        if (it == stringIds.end()) {
-            llvm::errs() << "String " << str << " not found\n";
-            llvm::report_fatal_error("String not found");
-        }
+        KJ_REQUIRE(it != stringIds.end(), "String not found", str.str()) {}
         return it->second;
     }
 };
@@ -1639,10 +1641,9 @@ mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuild
     auto moduleBuilder = message.initRoot<jeff::Module>();
 
     // Build functions
-    uint16_t id = 0;
     llvm::SmallVector<mlir::func::FuncOp> functions;
     for (auto func : moduleOp.getOps<mlir::func::FuncOp>()) {
-        ctx.funcs[func.getSymName()] = id++;
+        ctx.funcs[func.getSymName()] = tableIndex(functions.size());
         functions.push_back(func);
     }
 
@@ -1658,23 +1659,25 @@ mlir::LogicalResult serializeModule(mlir::ModuleOp moduleOp, capnp::MessageBuild
 
     // Set metadata
     ctx.serializeMetadata(moduleOp, moduleBuilder);
-    moduleBuilder.setEntrypoint(
-        llvm::cast<mlir::IntegerAttr>(moduleOp->getAttr("jeff.entrypoint")).getUInt());
+
+    const auto getUInt32 = [&](llvm::StringRef name) {
+        auto attr = moduleOp->getAttrOfType<mlir::IntegerAttr>(name);
+        KJ_REQUIRE((attr && attr.getValue().isIntN(32)), "Expected a 32-bit unsigned integer",
+                   name.str()) {}
+        return static_cast<uint32_t>(attr.getValue().getZExtValue());
+    };
+    const auto entryPoint = getUInt32("jeff.entrypoint");
+    KJ_REQUIRE(entryPoint < numFunctions, "Entry point index out of bounds") {}
+    moduleBuilder.setEntrypoint(static_cast<uint16_t>(entryPoint));
+    moduleBuilder.setVersion(getUInt32("jeff.version"));
+    moduleBuilder.setVersionMinor(getUInt32("jeff.versionMinor"));
+    moduleBuilder.setVersionPatch(getUInt32("jeff.versionPatch"));
 
     moduleBuilder.setTool(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.tool")).getValue().str());
 
     moduleBuilder.setToolVersion(
         llvm::cast<mlir::StringAttr>(moduleOp->getAttr("jeff.toolVersion")).getValue().str());
-
-    moduleBuilder.setVersion(
-        llvm::cast<mlir::IntegerAttr>(moduleOp->getAttr("jeff.version")).getUInt());
-
-    moduleBuilder.setVersionMinor(
-        llvm::cast<mlir::IntegerAttr>(moduleOp->getAttr("jeff.versionMinor")).getUInt());
-
-    moduleBuilder.setVersionPatch(
-        llvm::cast<mlir::IntegerAttr>(moduleOp->getAttr("jeff.versionPatch")).getUInt());
 
     // Write the string table after metadata has registered its names
     auto stringsBuilder = moduleBuilder.initStrings(ctx.strings.size());
