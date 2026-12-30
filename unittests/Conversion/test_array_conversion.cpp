@@ -30,10 +30,10 @@ TEST(NativeConversionTest, ZeroArrayValues) {
     context.loadDialect<mlir::func::FuncDialect, mlir::jeff::JeffDialect>();
     for (const auto* filename : {"unit_int_array_zero.jeff", "unit_float_array_zero.jeff"}) {
         SCOPED_TRACE(filename);
-        auto module =
+        auto moduleOp =
             deserializeFromFile(&context, (fs::path(TEST_INPUTS_DIR) / filename).string());
-        ASSERT_TRUE(module);
-        auto function = module->lookupSymbol<mlir::func::FuncOp>("main");
+        ASSERT_TRUE(moduleOp);
+        auto function = moduleOp->lookupSymbol<mlir::func::FuncOp>("main");
         auto result = llvm::cast<mlir::func::ReturnOp>(function.getBody().front().getTerminator());
         auto value = result.getOperand(0);
         auto type = llvm::cast<mlir::RankedTensorType>(value.getType());
@@ -49,7 +49,7 @@ TEST(NativeConversionTest, ZeroArrayValues) {
         mlir::PassManager pm(&context);
         pm.addPass(mlir::createCanonicalizerPass());
         pm.addPass(mlir::createCSEPass());
-        ASSERT_TRUE(pm.run(*module).succeeded());
+        ASSERT_TRUE(pm.run(*moduleOp).succeeded());
         EXPECT_EQ(result.getOperand(0), result.getOperand(1));
         for (auto& op : function.getBody().front()) {
             EXPECT_FALSE(op.getNumResults() && op.use_empty());
@@ -57,10 +57,10 @@ TEST(NativeConversionTest, ZeroArrayValues) {
 
         mlir::PassManager conversion(&context);
         conversion.addPass(mlir::createJeffToNative());
-        ASSERT_TRUE(conversion.run(*module).succeeded());
+        ASSERT_TRUE(conversion.run(*moduleOp).succeeded());
         mlir::PassManager canonicalizer(&context);
         canonicalizer.addPass(mlir::createCanonicalizerPass());
-        ASSERT_TRUE(canonicalizer.run(*module).succeeded());
+        ASSERT_TRUE(canonicalizer.run(*moduleOp).succeeded());
         auto nativeValue = result.getOperand(0);
         if (auto splat = nativeValue.getDefiningOp<mlir::tensor::SplatOp>()) {
             nativeValue = splat.getInput();
@@ -74,17 +74,17 @@ TEST(NativeConversionTest, ZeroArrayValues) {
 TEST(NativeArrayConstantConversion, PreservesOrderedBitPatterns) {
     mlir::MLIRContext context;
     context.loadDialect<mlir::arith::ArithDialect, mlir::jeff::JeffDialect>();
-    auto module = mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module {
+    auto moduleOp = mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module {
       %0 = arith.constant dense<[[-1, 0, 1], [-4, 2, 3]]> : tensor<2x3xi3>
       %1 = arith.constant dense<[[-0.0, 0.0], [0x7ff8000000000042, 1.25]]> : tensor<2x2xf64>
     })mlir",
-                                                          &context);
+                                                            &context);
     auto expected = mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module {
       %0 = jeff.int_array_const8([7, 0, 1, 4, 2, 3]) : tensor<6xi8>
       %1 = jeff.float_array_const64([-0.0, 0.0, 0x7ff8000000000042, 1.25]) : tensor<4xf64>
     })mlir",
                                                             &context);
-    ASSERT_TRUE(module && expected);
+    ASSERT_TRUE(moduleOp && expected);
     mlir::TypeConverter converter;
     converter.addConversion([&](mlir::Value value) -> mlir::Type {
         auto type = llvm::cast<mlir::RankedTensorType>(value.getType());
@@ -100,9 +100,9 @@ TEST(NativeArrayConstantConversion, PreservesOrderedBitPatterns) {
     target.addIllegalOp<mlir::arith::ConstantOp>();
     target.addLegalDialect<mlir::jeff::JeffDialect>();
     ASSERT_TRUE(
-        mlir::succeeded(mlir::applyPartialConversion(*module, target, std::move(patterns))));
+        mlir::succeeded(mlir::applyPartialConversion(*moduleOp, target, std::move(patterns))));
     EXPECT_TRUE(mlir::OperationEquivalence::isEquivalentTo(
-        *module, *expected, mlir::OperationEquivalence::IgnoreLocations));
+        *moduleOp, *expected, mlir::OperationEquivalence::IgnoreLocations));
 }
 
 TEST(NativeArrayConstantConversion, RejectsLossyConversion) {
@@ -112,9 +112,9 @@ TEST(NativeArrayConstantConversion, RejectsLossyConversion) {
              mlir::RankedTensorType::get({2}, mlir::IntegerType::get(&context, 8)),
              mlir::RankedTensorType::get({1}, mlir::IntegerType::get(&context, 16)),
          }) {
-        auto module = mlir::parseSourceString<mlir::ModuleOp>(
+        auto moduleOp = mlir::parseSourceString<mlir::ModuleOp>(
             "module { %0 = arith.constant dense<[256, -1]> : tensor<2xi16> }", &context);
-        ASSERT_TRUE(module);
+        ASSERT_TRUE(moduleOp);
         mlir::TypeConverter converter;
         converter.addConversion([&](mlir::RankedTensorType) { return converted; });
         mlir::RewritePatternSet patterns(&context);
@@ -123,6 +123,6 @@ TEST(NativeArrayConstantConversion, RejectsLossyConversion) {
         target.addIllegalOp<mlir::arith::ConstantOp>();
         target.addLegalDialect<mlir::jeff::JeffDialect>();
         EXPECT_TRUE(
-            mlir::failed(mlir::applyPartialConversion(*module, target, std::move(patterns))));
+            mlir::failed(mlir::applyPartialConversion(*moduleOp, target, std::move(patterns))));
     }
 }
