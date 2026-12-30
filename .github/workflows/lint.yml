@@ -54,7 +54,7 @@ jobs:
       - name: Build
         run: cmake --build --preset lint
       - name: Run cpp-linter
-        uses: cpp-linter/cpp-linter-action@774040af57f011a5fc47911f08ff0c3059d1835a # v2.24.0
+        uses: cpp-linter/cpp-linter-action@e30fdd8e3c03f4b769ff1a88e5aae7292404e9e0 # v3.0.3
         id: linter
         env:
           GITHUB_TOKEN: ${{ github.token }}
