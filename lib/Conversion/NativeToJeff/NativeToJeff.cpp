@@ -142,17 +142,15 @@ struct ConvertArithArrayConstOp final : OpConversionPattern<arith::ConstantOp> {
         if (!type.hasStaticShape() || type.getNumElements() != denseAttr.getNumElements()) {
             return rewriter.notifyMatchFailure(op, "Array element count must be preserved");
         }
-
+        auto elementType = type.getElementType();
         // Cap'n Proto uses 29 bits for both list lengths and segment sizes in words.
         // A 64-bit list needs one word per element plus a far pointer landing pad.
         constexpr int64_t maxListLength = llvm::maxUIntN(29);
-        auto elementType = type.getElementType();
         const auto limit =
             elementType.isInteger(64) || elementType.isF64() ? maxListLength - 1 : maxListLength;
         if (type.getNumElements() > limit) {
             return rewriter.notifyMatchFailure(op, "Array constant exceeds Cap'n Proto size limit");
         }
-
         return llvm::TypeSwitch<Type, LogicalResult>(elementType)
             .Case<IntegerType>([&](auto intType) {
                 auto sourceType = dyn_cast<IntegerType>(denseAttr.getElementType());
